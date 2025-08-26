@@ -57,3 +57,5 @@ test('find all anchor elements in body of html', () => {
     'https://blog.boot.dev/shop',
   ]);
 });
+
+// TODO: test for capitalization in urls - they should be treated as the same as lowercase versions.

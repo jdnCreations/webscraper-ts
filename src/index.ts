@@ -1,5 +1,7 @@
-import { argv } from 'process';
-import { getHTML, crawlPage } from './crawl';
+import { crawlSiteAsync } from './crawl';
+import { printReport } from './report';
+
+const MAXCONCURRENCY = 5;
 
 async function main() {
   const args = process.argv.slice(2);
@@ -23,8 +25,8 @@ async function main() {
 
   console.log(`Starting crawler at: ${baseURL}...`);
   try {
-    const pages = await crawlPage(baseURL);
-    console.log(pages);
+    const pages = await crawlSiteAsync(baseURL, MAXCONCURRENCY);
+    printReport(baseURL, pages);
   } catch (error) {
     console.error(error);
   }

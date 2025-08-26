@@ -1,4 +1,11 @@
 import { JSDOM } from 'jsdom';
+import pLimit, { LimitFunction } from 'p-limit';
+
+async function crawlSiteAsync(baseURL: string, maxConcurrency: number) {
+  var crawler = new ConcurrentCrawler(baseURL, maxConcurrency);
+  await crawler.crawl();
+  return crawler.pages;
+}
 
 function normalizeURL(url: string): string {
   const myURL = new URL(url);
@@ -28,58 +35,75 @@ function getURLsFromHTML(html: string, baseURL: string) {
   return anchorHrefs;
 }
 
-async function getHTML(url: string) {
-  try {
-    console.log('getHTML: ', url);
-    var response = await fetch(url);
-    if (response.status >= 400) {
-      console.error('Invalid request');
-      return;
-    }
-    if (!response.headers.get('content-type')?.includes('text/html')) {
-      console.error('Invalid content-type - must be text/html.');
-      return;
-    }
+class ConcurrentCrawler {
+  baseURL: string;
+  pages: Record<string, number>;
+  limit: LimitFunction;
 
-    return await response.text();
-  } catch (error) {
-    console.error(error);
+  constructor(baseURL: string, maxConcurrency: number) {
+    this.baseURL = baseURL;
+    this.pages = {};
+    this.limit = pLimit(maxConcurrency);
+  }
+
+  async crawl() {
+    await this.crawlPage(this.baseURL);
+    return this.pages;
+  }
+
+  private addPageVisit(normalizedURL: string): boolean {
+    if (normalizedURL in this.pages) {
+      this.pages[normalizedURL] += 1;
+      return false;
+    } else {
+      this.pages[normalizedURL] = 1;
+      return true;
+    }
+  }
+
+  private async getHTML(url: string): Promise<string> {
+    return await this.limit(async () => {
+      try {
+        var response = await fetch(url);
+      } catch (err) {
+        throw new Error(`Got Network error: ${(err as Error).message}`);
+      }
+      if (response.status >= 400) {
+        throw new Error('Invalid request');
+      }
+      if (!response.headers.get('content-type')?.includes('text/html')) {
+        throw new Error('Invalid content-type.');
+      }
+      return response.text();
+    });
+  }
+
+  private async crawlPage(currentURL: string): Promise<void> {
+    var normalised = normalizeURL(currentURL);
+    var current = new URL(currentURL);
+    var base = new URL(this.baseURL);
+
+    if (current.hostname !== base.hostname) {
+      return;
+    }
+    var newPage = this.addPageVisit(normalised);
+    if (!newPage) {
+      return;
+    }
+    try {
+      var html = await this.getHTML(currentURL);
+    } catch (err) {
+      console.log(`${(err as Error).message}`);
+      return;
+    }
+    var urls = getURLsFromHTML(html, currentURL);
+    var promises = [];
+    for (const url of urls) {
+      console.log(`Crawling page ${url}`);
+      promises.push(this.crawlPage(url));
+    }
+    await Promise.all(promises);
   }
 }
 
-async function crawlPage(
-  baseURL: string,
-  currentURL: string = baseURL,
-  pages: Record<string, number> = {}
-) {
-  var normalized = normalizeURL(currentURL);
-  // make sure currentURL has same hostname as baseURL
-  var current = new URL(currentURL);
-  var base = new URL(baseURL);
-
-  if (current.hostname !== base.hostname) {
-    return;
-  }
-
-  if (normalized in pages) {
-    pages[normalized] += 1;
-    return pages;
-  } else {
-    pages[normalized] = 1;
-  }
-
-  var html = await getHTML(currentURL);
-  if (!html) {
-    console.log('No HTML returned...');
-    return pages;
-  }
-  var urls = getURLsFromHTML(html, baseURL);
-  var promises = [];
-  for (const url of urls) {
-    promises.push(crawlPage(baseURL, url, pages));
-  }
-  await Promise.all(promises);
-  return pages;
-}
-
-export { normalizeURL, getURLsFromHTML, getHTML, crawlPage };
+export { normalizeURL, getURLsFromHTML, crawlSiteAsync };
